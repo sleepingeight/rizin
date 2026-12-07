@@ -56,6 +56,7 @@ static int x86_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 		op->size = 0;
 	}
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->omode = -1;
 	}
@@ -82,8 +83,8 @@ static int x86_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 		return true;
 	}
 	op->size = 1;
-	cs_insn *insn = NULL;
-	n = cs_disasm(ctx->handle, (const ut8 *)buf, len, off, 1, &insn);
+	cs_insn *insn = capstone_disasm_one(ctx, (const ut8 *)buf, len, off);
+	n = insn ? 1 : 0;
 	if (op) {
 		op->size = 0;
 	}
@@ -125,9 +126,6 @@ static int x86_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 		} else if (!strncmp(buf_asm, "jne ", 4)) {
 			memcpy(buf_asm, "jnz", 3);
 		}
-	}
-	if (insn) {
-		cs_free(insn, n);
 	}
 	return op->size;
 }

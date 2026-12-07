@@ -26,6 +26,7 @@
 typedef struct asm_arm_cs_context_t {
 	RzArmITContext it;
 	csh cd;
+	cs_insn *insn;
 	int omode;
 	int obits;
 } AsmArmCSContext;
@@ -73,18 +74,12 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	bool disp_hash = a->immdisp;
 	cs_insn *insn = NULL;
 	cs_mode mode = 0;
-	int ret, n = 0;
+	int ret;
 	char tmpbuf[32] = { 0 };
 
 	bool thumb = a->bits == 16;
 	mode |= thumb ? CS_MODE_THUMB : CS_MODE_ARM;
 	mode |= (a->big_endian) ? CS_MODE_BIG_ENDIAN : CS_MODE_LITTLE_ENDIAN;
-	if (mode != ctx->omode || a->bits != ctx->obits) {
-		cs_close(&ctx->cd);
-		ctx->cd = 0; // unnecessary
-		ctx->omode = mode;
-		ctx->obits = a->bits;
-	}
 
 	if (a->cpu) {
 		if (strstr(a->cpu, "cortexm") || strstr(a->cpu, "cortex-m")) {
@@ -101,11 +96,22 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 			mode |= CS_MODE_V8;
 		}
 	}
+
+	if (mode != ctx->omode || a->bits != ctx->obits) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
+		cs_close(&ctx->cd);
+		ctx->omode = mode;
+		ctx->obits = a->bits;
+	}
+
 	if (op) {
 		op->size = 4;
 		rz_strbuf_set(&op->buf_asm, "");
 	}
-	if (!ctx->cd || mode != ctx->omode) {
+	if (!ctx->cd) {
 		ret = (a->bits == 64) ? cs_open(CS_ARCH_ARM64, mode, &ctx->cd) : cs_open(CS_ARCH_ARM, mode, &ctx->cd);
 		if (ret) {
 			ret = -1;
@@ -128,11 +134,17 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	}
 #endif
 
-	n = cs_disasm(ctx->cd, buf, RZ_MIN(4, len), a->pc, 1, &insn);
-	if (n < 1 || insn->size < 1) {
+	const ut8 *code = buf;
+	size_t code_len = RZ_MIN(4, len);
+	ut64 address = a->pc;
+	if (!ctx->insn) {
+		ctx->insn = cs_malloc(ctx->cd);
+	}
+	if (!ctx->insn || !cs_disasm_iter(ctx->cd, &code, &code_len, &address, ctx->insn)) {
 		ret = -1;
 		goto beach;
 	}
+	insn = ctx->insn;
 	if (op) {
 		op->size = 0;
 	}
@@ -166,9 +178,7 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 			}
 		}
 	}
-	cs_free(insn, n);
 beach:
-	cs_close(&ctx->cd);
 	if (op) {
 		if (!*rz_strbuf_get(&op->buf_asm)) {
 			rz_asm_op_set_asm(op, "invalid");
@@ -243,6 +253,9 @@ static bool arm_init(void **user) {
 static bool arm_fini(void *user) {
 	rz_return_val_if_fail(user, false);
 	AsmArmCSContext *ctx = (AsmArmCSContext *)user;
+	if (ctx->insn) {
+		cs_free(ctx->insn, 1);
+	}
 	cs_close(&ctx->cd);
 	rz_arm_it_context_fini(&ctx->it);
 	free(ctx);

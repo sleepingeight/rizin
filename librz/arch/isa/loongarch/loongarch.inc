@@ -10,16 +10,19 @@
 static inline bool
 loongarch_setup_cs_handle(RzAsmLoongArchContext *ctx, bool is_64_bits, bool big_endian) {
 	cs_mode mode = big_endian ? CS_MODE_BIG_ENDIAN : CS_MODE_LITTLE_ENDIAN;
-	if (mode != ctx->mode) {
-		cs_close(&ctx->h);
-		ctx->h = 0;
-		ctx->mode = mode;
-	}
-
 	if (is_64_bits) {
 		mode |= CS_MODE_LOONGARCH64;
 	} else {
 		mode |= CS_MODE_LOONGARCH32;
+	}
+	if (mode != ctx->mode) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
+		cs_close(&ctx->h);
+		ctx->h = 0;
+		ctx->mode = mode;
 	}
 
 	if (ctx->h != 0) {

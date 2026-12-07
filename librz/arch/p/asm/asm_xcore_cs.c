@@ -18,6 +18,7 @@ static int xcore_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 	op->size = 4;
 
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->omode = -1;
 	}
@@ -30,7 +31,8 @@ static int xcore_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_OFF);
 	}
 
-	n = cs_disasm(ctx->handle, (ut8 *)buf, len, a->pc, 1, &insn);
+	insn = capstone_disasm_one(ctx, (ut8 *)buf, len, a->pc);
+	n = insn ? 1 : 0;
 	if (n < 1) {
 		rz_asm_op_set_asm(op, "invalid");
 		op->size = 4;
@@ -51,7 +53,6 @@ static int xcore_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 
 // TODO: remove the '$'<registername> in the string
 beach:
-	cs_free(insn, n);
 fin:
 	return ret;
 }

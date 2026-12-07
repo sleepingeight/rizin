@@ -146,6 +146,7 @@ typedef struct {
 typedef struct {
 	RzRegItem *reg;
 	csh handle;
+	cs_insn *insn;
 	int omode;
 	/**
 	 * \brief The delayed branch operations.

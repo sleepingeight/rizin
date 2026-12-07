@@ -10,6 +10,7 @@
 
 typedef struct {
 	csh handle;
+	cs_insn *insn;
 	cs_mode omode;
 } BPFContext;
 
@@ -129,6 +130,9 @@ static bool bpf_anal_init(void **user) {
 static bool bpf_anal_fini(void *user) {
 	BPFContext *ctx = (BPFContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
 		if (ctx->handle) {
 			cs_close(&ctx->handle);
 		}
@@ -403,12 +407,15 @@ static void ebpf_op_type(RzAnalysisOp *op, ut64 addr, cs_insn *insn) {
 
 static int bpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	BPFContext *ctx = (BPFContext *)a->plugin_data;
-	cs_insn *insn;
 	int n;
 	cs_mode mode = CS_MODE_BPF_EXTENDED | (a->big_endian ? CS_MODE_BIG_ENDIAN : CS_MODE_LITTLE_ENDIAN);
 
 	if (mode != ctx->omode) {
 		if (ctx->handle) {
+			if (ctx->insn) {
+				cs_free(ctx->insn, 1);
+				ctx->insn = NULL;
+			}
 			cs_close(&ctx->handle);
 		}
 		ctx->omode = mode;
@@ -420,21 +427,28 @@ static int bpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 			return -1;
 		}
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			return -1;
+		}
 	}
 
-	n = cs_disasm(ctx->handle, buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = ctx->insn;
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = strdup("invalid");
 		}
-		cs_free(insn, n);
 		return -1;
 	}
 	op->size = insn->size;
 	op->id = insn->id;
 	if (op->size != 8 && op->size != 16) {
-		cs_free(insn, n);
 		return -1;
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
@@ -445,7 +459,6 @@ static int bpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	}
 	op->nopcode = 1;
 	ebpf_op_type(op, addr, insn);
-	cs_free(insn, n);
 	return op->size;
 }
 

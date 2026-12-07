@@ -15,6 +15,7 @@ static int bpf_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 	op->size = 8;
 	if (ctx->omode != mode) {
 		if (ctx->handle) {
+			capstone_free_insn(ctx);
 			cs_close(&ctx->handle);
 		}
 		ctx->omode = mode;
@@ -28,14 +29,13 @@ static int bpf_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_OFF);
 	}
 
-	n = cs_disasm(ctx->handle, buf, len, a->pc, 1, &insn);
+	insn = capstone_disasm_one(ctx, buf, len, a->pc);
+	n = insn ? 1 : 0;
 	if (n < 1) {
 		rz_asm_op_set_asm(op, "invalid");
-		cs_free(insn, n);
 		return -1;
 	}
 	if (insn->size != 8 && insn->size != 16) {
-		cs_free(insn, n);
 		return -1;
 	}
 	op->size = insn->size;
@@ -44,7 +44,6 @@ static int bpf_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 	} else {
 		rz_asm_op_set_asm(op, insn->mnemonic);
 	}
-	cs_free(insn, n);
 	return op->size;
 }
 

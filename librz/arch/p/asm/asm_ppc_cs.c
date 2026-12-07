@@ -90,6 +90,7 @@ static int ppc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 	}
 
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->omode = -1;
 	}
@@ -103,17 +104,16 @@ static int ppc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 	}
 
 	op->size = 4;
-	n = cs_disasm(ctx->handle, (const ut8 *)buf, len, off, 1, &insn);
+	insn = capstone_disasm_one(ctx, (const ut8 *)buf, len, off);
+	n = insn ? 1 : 0;
 	op->size = 4;
 	if (n > 0 && insn->size > 0) {
 		rz_asm_op_setf_asm(op, "%s%s%s", insn->mnemonic,
 			insn->op_str[0] ? " " : "", insn->op_str);
-		cs_free(insn, n);
 		return op->size;
 	}
 	rz_asm_op_set_asm(op, "invalid");
 	op->size = 4;
-	cs_free(insn, n);
 	return op->size;
 }
 

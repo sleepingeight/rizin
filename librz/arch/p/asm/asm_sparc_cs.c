@@ -32,6 +32,7 @@ static int sparc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		op->size = 4;
 	}
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->omode = -1;
 	}
@@ -47,7 +48,8 @@ static int sparc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		return 0;
 	}
 	if (a->big_endian) {
-		n = cs_disasm(ctx->handle, buf, len, a->pc, 1, &insn);
+		insn = capstone_disasm_one(ctx, buf, len, a->pc);
+		n = insn ? 1 : 0;
 	}
 	if (n < 1) {
 		rz_asm_op_set_asm(op, "invalid");
@@ -69,7 +71,6 @@ static int sparc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		rz_str_replace_char(buf_asm, '%', 0);
 		// TODO: remove the '$'<registername> in the string
 	}
-	cs_free(insn, n);
 fin:
 	return ret;
 }

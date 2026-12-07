@@ -2385,9 +2385,13 @@ static int loongarch_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, con
 	}
 
 	op->size = 4;
-	ctx->insn = NULL;
-	ctx->count = cs_disasm(ctx->h, (const ut8 *)data, len, addr, 1, &ctx->insn);
-	if (ctx->count <= 0) {
+	const ut8 *code = (const ut8 *)data;
+	size_t code_len = len;
+	ut64 address = addr;
+	if (!ctx->insn) {
+		ctx->insn = cs_malloc(ctx->h);
+	}
+	if (!ctx->insn || !cs_disasm_iter(ctx->h, &code, &code_len, &address, ctx->insn)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = strdup("invalid");
@@ -2410,7 +2414,6 @@ static int loongarch_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, con
 		loongarch_fillval(ctx, a, op);
 	}
 
-	cs_free(ctx->insn, ctx->count);
 	return op->size;
 }
 
@@ -2453,6 +2456,9 @@ static bool loongarch_analysis_fini(void *u) {
 		return true;
 	}
 	RzAsmLoongArchContext *ctx = u;
+	if (ctx->insn) {
+		cs_free(ctx->insn, 1);
+	}
 	cs_close(&ctx->h);
 	free(u);
 	return true;

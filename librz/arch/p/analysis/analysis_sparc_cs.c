@@ -112,7 +112,6 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, csh handle, cs_insn *ins
 
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	RzAnalysisValueSPARC *sparc = (RzAnalysisValueSPARC *)a->plugin_data;
-	cs_insn *insn;
 	int mode = 0;
 	int n, ret;
 
@@ -129,6 +128,10 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		mode |= CS_MODE_32;
 	}
 	if (mode != sparc->omode) {
+		if (sparc->insn) {
+			cs_free(sparc->insn, 1);
+			sparc->insn = NULL;
+		}
 		cs_close(&sparc->handle);
 		sparc->handle = 0;
 		sparc->omode = mode;
@@ -143,9 +146,19 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 #else
 		cs_option(sparc->handle, CS_OPT_DETAIL, CS_OPT_ON);
 #endif
+		sparc->insn = cs_malloc(sparc->handle);
+		if (!sparc->insn) {
+			cs_close(&sparc->handle);
+			sparc->handle = 0;
+			return -1;
+		}
 	}
 	// capstone-next
-	n = cs_disasm(sparc->handle, (const ut8 *)buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(sparc->handle, &code, &code_len, &address, sparc->insn) ? 1 : 0;
+	cs_insn *insn = sparc->insn;
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		return 0;
@@ -414,7 +427,6 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	if (mask & RZ_ANALYSIS_OP_MASK_VAL) {
 		op_fillval(a, op, sparc->handle, insn);
 	}
-	cs_free(insn, n);
 	return op->size;
 }
 
@@ -779,6 +791,9 @@ static bool sparc_fini(void *user) {
 	}
 	ht_up_free(sparc->delayed_branch);
 	rz_iterator_fini(&iter);
+	if (sparc->insn) {
+		cs_free(sparc->insn, 1);
+	}
 	if (sparc->handle != 0) {
 		cs_close(&sparc->handle);
 	}

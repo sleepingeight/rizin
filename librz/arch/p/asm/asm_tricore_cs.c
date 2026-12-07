@@ -21,9 +21,13 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 		return -1;
 	}
 
-	ctx->insn = NULL;
-	ctx->count = cs_disasm(ctx->h, buf, len, a->pc, 1, &ctx->insn);
-	if (ctx->count <= 0) {
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = a->pc;
+	if (!ctx->insn) {
+		ctx->insn = cs_malloc(ctx->h);
+	}
+	if (!ctx->insn || !cs_disasm_iter(ctx->h, &code, &code_len, &address, ctx->insn)) {
 		goto beach;
 	}
 
@@ -34,9 +38,6 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	op->asm_toks = rz_asm_tokenize_asm_regex(&op->buf_asm, ctx->token_patterns);
 
 beach:
-	cs_free(ctx->insn, ctx->count);
-	ctx->insn = NULL;
-	ctx->count = 0;
 	return op->size;
 }
 
@@ -96,6 +97,9 @@ static bool fini(void *u) {
 		return true;
 	}
 	RzAsmTriCoreContext *ctx = u;
+	if (ctx->insn) {
+		cs_free(ctx->insn, 1);
+	}
 	cs_close(&ctx->h);
 	rz_pvector_free(ctx->token_patterns);
 	free(u);

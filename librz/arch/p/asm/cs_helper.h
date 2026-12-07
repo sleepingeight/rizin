@@ -19,7 +19,41 @@ typedef struct {
 	cs_mode omode;
 	int obits;
 	csh handle;
+	cs_insn *insn;
 } CapstoneContext;
+
+/**
+ * \brief Disassemble one instruction into the context's reused cs_insn.
+ *
+ * Capstone's cs_disasm() heap-allocates the instruction (and its detail) on
+ * every call. Reusing a single cs_insn via cs_disasm_iter() avoids that in the
+ * hot disassembly path. The returned instruction is owned by \p ctx and stays
+ * valid until the next call on the same context.
+ */
+static inline cs_insn *capstone_disasm_one(CapstoneContext *ctx, const ut8 *buf, size_t len, ut64 addr) {
+	if (!ctx->insn) {
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			return NULL;
+		}
+	}
+	const ut8 *code = buf;
+	size_t size = len;
+	ut64 address = addr;
+	return cs_disasm_iter(ctx->handle, &code, &size, &address, ctx->insn) ? ctx->insn : NULL;
+}
+
+/**
+ * \brief Frees the reused cs_insn of \p ctx, if any.
+ *
+ * Must be called before the Capstone handle is closed or reopened.
+ */
+static inline void capstone_free_insn(CapstoneContext *ctx) {
+	if (ctx->insn) {
+		cs_free(ctx->insn, 1);
+		ctx->insn = NULL;
+	}
+}
 
 #define CAPSTONE_PLUGIN_INIT(name) \
 	static bool name##_init(void **user) { \
@@ -40,6 +74,7 @@ typedef struct {
 		} \
 		CapstoneContext *ctx = (CapstoneContext *)p; \
 \
+		capstone_free_insn(ctx); \
 		if (ctx->handle) { \
 			cs_close(&ctx->handle); \
 		} \

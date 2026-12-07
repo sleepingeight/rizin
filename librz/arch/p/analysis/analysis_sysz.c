@@ -65,20 +65,59 @@ static RzStructuredData *sysz_opex(csh handle, cs_insn *insn) {
 	return root;
 }
 
-static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
+typedef struct {
 	csh handle;
 	cs_insn *insn;
+} SyszContext;
+
+static bool sysz_analysis_init(void **user) {
+	SyszContext *ctx = RZ_NEW0(SyszContext);
+	rz_return_val_if_fail(ctx, false);
+	*user = ctx;
+	return true;
+}
+
+static bool sysz_analysis_fini(void *user) {
+	SyszContext *ctx = (SyszContext *)user;
+	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
+		if (ctx->handle) {
+			cs_close(&ctx->handle);
+		}
+		free(ctx);
+	}
+	return true;
+}
+
+static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
+	SyszContext *ctx = (SyszContext *)a->plugin_data;
 	int mode = CS_MODE_BIG_ENDIAN;
-	int ret = cs_open(CS_ARCH_SYSZ, mode, &handle);
-	if (ret == CS_ERR_OK) {
-		cs_option(handle, CS_OPT_DETAIL, CS_OPT_ON);
+	if (!ctx->handle) {
+		int ret = cs_open(CS_ARCH_SYSZ, mode, &ctx->handle);
+		if (ret != CS_ERR_OK) {
+			return op->size;
+		}
+		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			return op->size;
+		}
+	}
+	{
 		// capstone-next
-		int n = cs_disasm(handle, (const ut8 *)buf, len, addr, 1, &insn);
+		const ut8 *code = (const ut8 *)buf;
+		size_t code_len = len;
+		ut64 address = addr;
+		int n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+		cs_insn *insn = ctx->insn;
 		if (n < 1) {
 			op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		} else {
 			if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
-				op->opex = sysz_opex(handle, insn);
+				op->opex = sysz_opex(ctx->handle, insn);
 			}
 			op->size = insn->size;
 			switch (insn->id) {
@@ -152,8 +191,6 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 				break;
 			}
 		}
-		cs_free(insn, n);
-		cs_close(&handle);
 	}
 	return op->size;
 }
@@ -264,6 +301,8 @@ RzAnalysisPlugin rz_analysis_plugin_sysz = {
 	.arch = "sysz",
 	.bits = 32 | 64,
 	.op = &analyze_op,
+	.init = &sysz_analysis_init,
+	.fini = &sysz_analysis_fini,
 	.archinfo = archinfo,
 	.get_reg_profile = &get_reg_profile,
 };

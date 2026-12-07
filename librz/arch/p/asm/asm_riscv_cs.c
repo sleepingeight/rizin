@@ -20,6 +20,7 @@ static int riscv_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 	mode |= resolve_features_from_list(a->features);
 	op->size = 4;
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->omode = -1;
 	}
@@ -32,7 +33,8 @@ static int riscv_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		// cs_option (ctx->handle, CS_OPT_DETAIL, CS_OPT_OFF);
 	}
 
-	int n = cs_disasm(ctx->handle, (ut8 *)buf, len, a->pc, 1, &insn);
+	insn = capstone_disasm_one(ctx, (const ut8 *)buf, len, a->pc);
+	int n = insn ? 1 : 0;
 	if (n < 1) {
 		rz_asm_op_set_asm(op, "invalid");
 		op->size = 2;
@@ -48,7 +50,6 @@ static int riscv_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		// remove the '$'<registername> in the string
 		rz_str_replace_char(str, '$', 0);
 	}
-	cs_free(insn, n);
 fin:
 	return op->size;
 }

@@ -7,6 +7,7 @@
 
 typedef struct {
 	csh handle;
+	cs_insn *insn;
 	cs_mode omode;
 } BPFContext;
 
@@ -116,6 +117,9 @@ static bool cbpf_anal_init(void **user) {
 static bool cbpf_anal_fini(void *user) {
 	BPFContext *ctx = (BPFContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
 		if (ctx->handle) {
 			cs_close(&ctx->handle);
 		}
@@ -142,12 +146,15 @@ static int cbpf_arch_info(RzAnalysis *a, RzAnalysisInfoType query) {
 }
 static int cbpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	BPFContext *ctx = (BPFContext *)a->plugin_data;
-	cs_insn *insn;
 	int n;
 
 	cs_mode mode = CS_MODE_BPF_CLASSIC | (a->big_endian ? CS_MODE_BIG_ENDIAN : CS_MODE_LITTLE_ENDIAN);
 	if (mode != ctx->omode) {
 		if (ctx->handle) {
+			if (ctx->insn) {
+				cs_free(ctx->insn, 1);
+				ctx->insn = NULL;
+			}
 			cs_close(&ctx->handle);
 		}
 		ctx->omode = mode;
@@ -159,9 +166,18 @@ static int cbpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 			return -1;
 		}
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			return -1;
+		}
 	}
 
-	n = cs_disasm(ctx->handle, buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = ctx->insn;
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
@@ -172,7 +188,6 @@ static int cbpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 	op->size = insn->size;
 	op->id = insn->id;
 	if (op->size < 1) {
-		cs_free(insn, n);
 		return -1;
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
@@ -260,7 +275,6 @@ static int cbpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 		op->type = RZ_ANALYSIS_OP_TYPE_NULL;
 		break;
 	}
-	cs_free(insn, n);
 	return op->size;
 }
 RzAnalysisPlugin rz_analysis_plugin_cbpf_cs = {

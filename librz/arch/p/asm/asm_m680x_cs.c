@@ -19,6 +19,7 @@ static int m680x_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 	op->size = 0;
 
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->omode = -1;
 	}
@@ -31,7 +32,8 @@ static int m680x_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_OFF);
 	}
 
-	n = cs_disasm(ctx->handle, (const ut8 *)buf, len, off, 1, &insn);
+	insn = capstone_disasm_one(ctx, (const ut8 *)buf, len, off);
+	n = insn ? 1 : 0;
 	if (n > 0) {
 		if (insn->size > 0) {
 			op->size = insn->size;
@@ -43,7 +45,6 @@ static int m680x_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 				memmove(ptrstr, ptrstr + 4, strlen(ptrstr + 4) + 1);
 			}
 		}
-		cs_free(insn, n);
 	}
 	return op->size;
 }

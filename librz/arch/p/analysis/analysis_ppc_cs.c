@@ -45,6 +45,7 @@ typedef struct {
 	char words[8][64];
 	char cspr[16];
 	csh handle;
+	cs_insn *insn;
 	int omode;
 	int obits;
 	RzRegItem base_regs[4];
@@ -970,6 +971,10 @@ static int ppc_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 
 	}
 
 	if (mode != ctx->omode || a->bits != ctx->obits) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->handle);
 		ctx->handle = 0;
 		ctx->omode = mode;
@@ -984,11 +989,21 @@ static int ppc_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 
 #if CS_NEXT_VERSION >= 6
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_DETAIL_REAL);
 #endif
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			ctx->handle = 0;
+			return -1;
+		}
 	}
 	op->size = 4;
 
 	// capstone-next
-	n = cs_disasm(ctx->handle, (const ut8 *)buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	insn = ctx->insn;
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->il_op = rz_il_op_new_empty();
@@ -1758,7 +1773,6 @@ static int ppc_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 
 		if (!(mask & RZ_ANALYSIS_OP_MASK_ESIL)) {
 			rz_strbuf_fini(&op->esil);
 		}
-		cs_free(insn, n);
 	}
 	return op->size;
 }
@@ -1798,10 +1812,14 @@ static RzAnalysisILConfig *ppc_il_config(RzAnalysis *analysis) {
 
 static bool ppc_fini(void *user) {
 	PPCContext *ctx = (PPCContext *)user;
-	cs_close(&ctx->handle);
-	if (ctx) {
-		RZ_FREE(ctx);
+	if (!ctx) {
+		return true;
 	}
+	if (ctx->insn) {
+		cs_free(ctx->insn, 1);
+	}
+	cs_close(&ctx->handle);
+	RZ_FREE(ctx);
 	return true;
 }
 

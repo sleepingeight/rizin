@@ -21,12 +21,10 @@ static int asm_xtensa_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, i
 		ctx->insn->op_str[0] ? " " : "",
 		ctx->insn->op_str);
 	op->size = ctx->insn->size;
-	xtensa_disassemble_fini(ctx);
 	return op->size;
 
 beach:
 	rz_asm_op_set_asm(op, "illegal");
-	xtensa_disassemble_fini(ctx);
 	return -1;
 }
 

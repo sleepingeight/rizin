@@ -150,6 +150,11 @@ typedef struct {
 	/// (`lw vX, %call16(sym)(gp); move t9, vX; jalr t9`) and "GOT page + offset"
 	/// data addressing (`lw vX, %got(sym)(gp); addiu rD, vX, %lo(sym)`).
 	ut64 gp_load_slot[MIPS_REG_ENDING];
+	csh handle;
+	cs_insn *insn;
+	cs_mode omode; ///< Capstone mode of \p handle.
+	int obits; ///< Bits of \p handle.
+	bool obig_endian; ///< Endianness of \p handle.
 } MIPSContext;
 
 /// Forget the GOT slot tracked for register \p reg (if any).
@@ -182,6 +187,7 @@ static bool mips_init(void **user) {
 	MIPSContext *ctx = RZ_NEW0(MIPSContext);
 	rz_return_val_if_fail(ctx, false);
 	ctx->t9_pre = UT64_MAX;
+	ctx->omode = (cs_mode)-1;
 	mips_gp_slot_reset(ctx);
 	*user = ctx;
 	return true;
@@ -340,8 +346,6 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	MIPSContext *ctx = (MIPSContext *)analysis->plugin_data;
 
 	int n = 0, opsize = -1;
-	csh hndl = 0;
-	cs_insn *insn = NULL;
 	cs_mode mode = 0;
 	ut32 gpr_size = 0;
 	// Register whose gp-load tracking this instruction (re)establishes; used to
@@ -357,12 +361,35 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 	}
 	op->size = 4;
 
-	if (cs_open(CS_ARCH_MIPS, mode, &hndl) != CS_ERR_OK) {
-		return -1;
+	if (mode != ctx->omode || analysis->bits != ctx->obits || analysis->big_endian != ctx->obig_endian) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
+		if (ctx->handle) {
+			cs_close(&ctx->handle);
+		}
+		ctx->omode = mode;
+		ctx->obits = analysis->bits;
+		ctx->obig_endian = analysis->big_endian;
 	}
-	cs_option(hndl, CS_OPT_DETAIL, CS_OPT_ON);
+	if (!ctx->handle) {
+		if (cs_open(CS_ARCH_MIPS, mode, &ctx->handle) != CS_ERR_OK) {
+			return -1;
+		}
+		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			return -1;
+		}
+	}
 
-	n = cs_disasm(hndl, (ut8 *)buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = n ? ctx->insn : NULL;
 	if (n < 1 || insn->size < 1) {
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = rz_str_dup("invalid");
@@ -376,10 +403,10 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 			insn->op_str);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-		op->il_op = mips_il(&hndl, insn, gpr_size);
+		op->il_op = mips_il(&ctx->handle, insn, gpr_size);
 	}
 #if CS_NEXT_VERSION >= 6
-	mips_set_family(hndl, insn, op);
+	mips_set_family(ctx->handle, insn, op);
 #endif
 
 	op->id = insn->id;
@@ -1062,19 +1089,17 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 beach:
 	set_opdir(op);
 	if (insn && mask & RZ_ANALYSIS_OP_MASK_OPEX) {
-		op->opex = mips_opex(hndl, insn);
+		op->opex = mips_opex(ctx->handle, insn);
 	}
-	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		if (analyze_op_esil(analysis, op, addr, buf, len, &hndl, insn) != 0) {
+	if (insn && mask & RZ_ANALYSIS_OP_MASK_ESIL) {
+		if (analyze_op_esil(analysis, op, addr, buf, len, &ctx->handle, insn) != 0) {
 			rz_strbuf_fini(&op->esil);
 		}
 	}
-	if (mask & RZ_ANALYSIS_OP_MASK_VAL) {
-		op_fillval(analysis, op, &hndl, insn);
+	if (insn && mask & RZ_ANALYSIS_OP_MASK_VAL) {
+		op_fillval(analysis, op, &ctx->handle, insn);
 	}
 
-	cs_free(insn, n);
-	cs_close(&hndl);
 	return opsize;
 }
 
@@ -1442,6 +1467,12 @@ static RzList /*<RzSearchKeyword *>*/ *mips_analysis_preludes(RzAnalysis *analys
 static bool mips_fini(void *user) {
 	MIPSContext *ctx = (MIPSContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
+		if (ctx->handle) {
+			cs_close(&ctx->handle);
+		}
 		RZ_FREE(ctx);
 	}
 	return true;

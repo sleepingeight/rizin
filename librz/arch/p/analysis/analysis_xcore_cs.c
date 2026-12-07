@@ -101,6 +101,7 @@ static RzStructuredData *xcore_opex(csh handle, cs_insn *insn) {
 
 typedef struct {
 	csh handle;
+	cs_insn *insn;
 	int omode;
 } XCoreContext;
 
@@ -115,11 +116,14 @@ static bool xcore_init(void **user) {
 
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	XCoreContext *ctx = (XCoreContext *)a->plugin_data;
-	cs_insn *insn;
 	int mode, n, ret;
 	mode = CS_MODE_BIG_ENDIAN;
 	if (mode != ctx->omode) {
 		if (ctx->handle) {
+			if (ctx->insn) {
+				cs_free(ctx->insn, 1);
+				ctx->insn = NULL;
+			}
 			cs_close(&ctx->handle);
 			ctx->handle = 0;
 		}
@@ -131,9 +135,19 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 			return -1;
 		}
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			ctx->handle = 0;
+			return -1;
+		}
 	}
 
-	n = cs_disasm(ctx->handle, (const ut8 *)buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = ctx->insn;
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
@@ -242,7 +256,6 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	default:
 		break;
 	}
-	cs_free(insn, n);
 
 	return op->size;
 }
@@ -250,6 +263,10 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 static bool xcore_fini(void *user) {
 	XCoreContext *ctx = (XCoreContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
+		cs_close(&ctx->handle);
 		RZ_FREE(ctx);
 	}
 	return true;

@@ -25,6 +25,10 @@ static inline cs_mode hppa_cpu_to_cs_mode(const char *cpu_type) {
 static inline bool hppa_setup_cs_handle(RzAsmHPPAContext *ctx, const char *cpu, const char *features, bool big_endian) {
 	const cs_mode mode = hppa_cpu_to_cs_mode(cpu) | (big_endian ? CS_MODE_BIG_ENDIAN : CS_MODE_LITTLE_ENDIAN);
 	if (mode != ctx->mode) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->h);
 		ctx->h = 0;
 		ctx->mode = mode;

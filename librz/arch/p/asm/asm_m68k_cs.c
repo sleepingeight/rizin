@@ -29,6 +29,7 @@ static int m68k_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 	cs_mode mode = rz_m68k_cs_mode(a->cpu);
 
 	if (mode != ctx->omode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->handle = 0;
 		ctx->omode = -1;
@@ -45,11 +46,16 @@ static int m68k_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 	}
 	if (RZ_STR_ISNOTEMPTY(a->features)) {
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		// A cached instruction allocated with detail off has no detail buffer.
+		if (ctx->insn && !ctx->insn->detail) {
+			capstone_free_insn(ctx);
+		}
 	} else {
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_OFF);
 	}
 
-	count = cs_disasm(ctx->handle, buf, len, a->pc, 1, &insn);
+	insn = capstone_disasm_one(ctx, (const ut8 *)buf, len, a->pc);
+	count = insn ? 1 : 0;
 	if (count < 1 || !insn || (mode != CS_MODE_M68K_020 && rz_m68k_insn_is_pmmu_branch(insn))) {
 		op_size = m68k_set_invalid(op, M68K_MIN_OP_SIZE);
 		goto beach;
@@ -69,9 +75,6 @@ static int m68k_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 	free(buf_asm);
 beach:
 	op->size = op_size;
-	if (insn) {
-		cs_free(insn, count);
-	}
 	return op_size;
 }
 

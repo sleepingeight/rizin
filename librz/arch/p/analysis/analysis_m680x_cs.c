@@ -17,6 +17,7 @@
 
 typedef struct {
 	csh handle;
+	cs_insn *insn;
 	int omode;
 	int obits;
 } M680XContext;
@@ -42,11 +43,14 @@ static void set_absolute_jump(RzAnalysisOp *op, const cs_m680x_op *operand) {
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	M680XContext *ctx = (M680XContext *)a->plugin_data;
 	int n, ret, opsize = -1;
-	cs_insn *insn;
 
 	int mode = m680x_mode(rz_analysis_get_cpu(a));
 
 	if (mode != ctx->omode || a->bits != ctx->obits) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->handle);
 		ctx->handle = 0;
 		ctx->omode = mode;
@@ -59,9 +63,19 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 			goto fin;
 		}
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			ctx->handle = 0;
+			goto fin;
+		}
 	}
-	n = cs_disasm(ctx->handle, (ut8 *)buf, len, addr, 1, &insn);
-	if (n < 1 || insn->size < 1) {
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = ctx->insn;
+	if (n < 1 || ctx->insn->size < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->size = 2;
 		opsize = -1;
@@ -612,7 +626,6 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		break;
 	}
 beach:
-	cs_free(insn, n);
 	// cs_close (&handle);
 fin:
 	return opsize;
@@ -634,6 +647,10 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 static bool m680x_analysis_fini(void *user) {
 	M680XContext *ctx = (M680XContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
+		cs_close(&ctx->handle);
 		RZ_FREE(ctx);
 	}
 	return true;

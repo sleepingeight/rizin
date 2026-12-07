@@ -29,6 +29,10 @@ static inline cs_mode tricore_cpu_to_cs_mode(const char *cpu_type) {
 static inline bool tricore_setup_cs_handle(RzAsmTriCoreContext *ctx, const char *cpu, const char *features) {
 	const cs_mode mode = tricore_cpu_to_cs_mode(cpu);
 	if (mode != ctx->mode) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->h);
 		ctx->h = 0;
 		ctx->mode = mode;

@@ -208,6 +208,7 @@ static RzStructuredData *riscv_opex(csh handle, cs_insn *insn) {
 
 typedef struct {
 	csh hndl;
+	cs_insn *insn;
 	int omode;
 	int obits;
 } RiscvContext;
@@ -842,11 +843,14 @@ static void set_op_extra_metadata(RzAnalysis *analysis, RzAnalysisOp *op, csh ha
 int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	RiscvContext *ctx = (RiscvContext *)analysis->plugin_data;
 	int n, ret, opsize = -1;
-	cs_insn *insn;
 	cs_mode mode = (analysis->bits == 64) ? CS_MODE_RISCV64 : CS_MODE_RISCV32;
 	mode |= mode_from_arch_string(rz_analysis_get_cpu(analysis));
 
 	if (mode != ctx->omode || analysis->bits != ctx->obits || cs_option(ctx->hndl, CS_OPT_DETAIL, CS_OPT_ON | CS_OPT_DETAIL_UNCOMPRESSED_REAL) != CS_ERR_OK) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->hndl);
 		ctx->hndl = 0;
 		ctx->omode = mode;
@@ -863,8 +867,18 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 			goto fin;
 		}
 		cs_option(ctx->hndl, CS_OPT_DETAIL, CS_OPT_ON | CS_OPT_DETAIL_UNCOMPRESSED_REAL);
+		ctx->insn = cs_malloc(ctx->hndl);
+		if (!ctx->insn) {
+			cs_close(&ctx->hndl);
+			ctx->hndl = 0;
+			goto fin;
+		}
 	}
-	n = cs_disasm(ctx->hndl, (ut8 *)buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->hndl, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = n ? ctx->insn : NULL;
 
 	if (n < 1 || insn->size < 1) {
 		goto beach;
@@ -2000,9 +2014,10 @@ beach:
 		op->opex = riscv_opex(ctx->hndl, insn);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_VAL) {
-		op_fillval(analysis, op, &ctx->hndl, insn);
+		if (insn) {
+			op_fillval(analysis, op, &ctx->hndl, insn);
+		}
 	}
-	cs_free(insn, n);
 fin:
 	return opsize;
 }
@@ -2336,6 +2351,9 @@ static void set_stack_effect(RzAnalysisOp *op, cs_insn *insn) {
 static bool riscv_fini(void *user) {
 	RiscvContext *ctx = (RiscvContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
 		cs_close(&ctx->hndl);
 		RZ_FREE(ctx);
 	}

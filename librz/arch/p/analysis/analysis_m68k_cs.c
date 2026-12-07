@@ -851,6 +851,7 @@ static void m68k_handle_fpu_instruction(RzAnalysisOp *op, ut64 addr, cs_m68k *m6
 
 typedef struct {
 	csh handle;
+	cs_insn *insn;
 	int omode;
 	int obits;
 } M68KContext;
@@ -1001,13 +1002,16 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	M68KContext *ctx = (M68KContext *)a->plugin_data;
 	int opsize = -1;
 	size_t n = 0;
-	cs_insn *insn = NULL;
 	cs_m68k *m68k;
 	cs_detail *detail;
 
 	cs_mode mode = rz_m68k_cs_mode(rz_analysis_get_cpu(a));
 
 	if (mode != ctx->omode || a->bits != ctx->obits) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+			ctx->insn = NULL;
+		}
 		cs_close(&ctx->handle);
 		ctx->handle = 0;
 		ctx->omode = -1;
@@ -1022,8 +1026,18 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 		}
 		ctx->omode = mode;
 		cs_option(ctx->handle, CS_OPT_DETAIL, CS_OPT_ON);
+		ctx->insn = cs_malloc(ctx->handle);
+		if (!ctx->insn) {
+			cs_close(&ctx->handle);
+			ctx->handle = 0;
+			goto fin;
+		}
 	}
-	n = cs_disasm(ctx->handle, (ut8 *)buf, len, addr, 1, &insn);
+	const ut8 *code = (const ut8 *)buf;
+	size_t code_len = len;
+	ut64 address = addr;
+	n = cs_disasm_iter(ctx->handle, &code, &code_len, &address, ctx->insn) ? 1 : 0;
+	cs_insn *insn = ctx->insn;
 	bool pmmu_branch = insn && rz_m68k_insn_is_pmmu_branch(insn);
 	if (n < 1 || !insn || insn->size < 1 || (pmmu_branch && mode != CS_MODE_M68K_020)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
@@ -1620,9 +1634,6 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 		op_fillval(a, op, ctx->handle, insn);
 	}
 beach:
-	if (insn) {
-		cs_free(insn, n);
-	}
 	// cs_close (&handle);
 fin:
 	return opsize;
@@ -1707,6 +1718,9 @@ static char *m68k_get_reg_profile(RzAnalysis *analysis) {
 static bool m68k_fini(void *user) {
 	M68KContext *ctx = (M68KContext *)user;
 	if (ctx) {
+		if (ctx->insn) {
+			cs_free(ctx->insn, 1);
+		}
 		cs_close(&ctx->handle);
 		free(ctx);
 	}

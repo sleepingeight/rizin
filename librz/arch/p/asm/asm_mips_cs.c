@@ -29,6 +29,7 @@ static int mips_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 	memset(op, 0, sizeof(RzAsmOp));
 	op->size = 4;
 	if (ctx->omode != mode) {
+		capstone_free_insn(ctx);
 		cs_close(&ctx->handle);
 		ctx->handle = 0;
 		ctx->omode = -1;
@@ -50,7 +51,8 @@ static int mips_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 	} else {
 		cs_option(ctx->handle, CS_OPT_SYNTAX, CS_OPT_SYNTAX_DEFAULT);
 	}
-	n = cs_disasm(ctx->handle, (ut8 *)buf, len, a->pc, 1, &insn);
+	insn = capstone_disasm_one(ctx, (const ut8 *)buf, len, a->pc);
+	n = insn ? 1 : 0;
 	if (n < 1) {
 		rz_asm_op_set_asm(op, "invalid");
 #if CS_NEXT_VERSION < 6
@@ -74,7 +76,6 @@ static int mips_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 		rz_str_replace_char(str, '$', 0);
 	}
 #endif
-	cs_free(insn, n);
 fin:
 	return op->size;
 }

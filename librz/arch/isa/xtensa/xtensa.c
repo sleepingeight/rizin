@@ -17,6 +17,7 @@ bool xtensa_init(void **user) {
 
 bool xtensa_fini(void *user) {
 	XtensaContext *ctx = user;
+	xtensa_disassemble_fini(ctx);
 	cs_close(&ctx->handle);
 	free(ctx);
 	return true;
@@ -40,6 +41,10 @@ bool xtensa_open(XtensaContext *ctx, const char *cpu, bool big_endian) {
 	if (mode == ctx->mode) {
 		return true;
 	}
+	if (ctx->handle) {
+		xtensa_disassemble_fini(ctx);
+		cs_close(&ctx->handle);
+	}
 	if (cs_open(CS_ARCH_XTENSA, mode, &ctx->handle) != CS_ERR_OK) {
 		return false;
 	}
@@ -51,10 +56,19 @@ bool xtensa_open(XtensaContext *ctx, const char *cpu, bool big_endian) {
 }
 
 bool xtensa_disassemble(XtensaContext *self, const ut8 *buf, int len, ut64 addr) {
-	self->count = cs_disasm(self->handle, buf, len, addr, 1, &self->insn);
-	if (self->count == 0) {
+	if (!self->insn) {
+		self->insn = cs_malloc(self->handle);
+		if (!self->insn) {
+			return false;
+		}
+	}
+	const ut8 *code = buf;
+	size_t size = len;
+	ut64 address = addr;
+	if (!cs_disasm_iter(self->handle, &code, &size, &address, self->insn)) {
 		return false;
 	}
+	self->count = 1;
 	return true;
 }
 
@@ -62,7 +76,7 @@ void xtensa_disassemble_fini(XtensaContext *self) {
 	if (!self->insn) {
 		return;
 	}
-	cs_free(self->insn, self->count);
+	cs_free(self->insn, 1);
 	self->insn = NULL;
 	self->count = 0;
 }

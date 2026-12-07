@@ -511,10 +511,8 @@ static int xtensa_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		xtensa_analyze_op_rzil(ctx, op);
 	}
 
-	xtensa_disassemble_fini(ctx);
 	return op->size;
 beach:
-	xtensa_disassemble_fini(ctx);
 	return -1;
 }
 
